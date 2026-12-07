@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<unload unload_date="2026-06-01 15:41:49">
+<sys_script_include action="INSERT_OR_UPDATE">
+<access>package_private</access>
+<active>true</active>
+<api_name>global.CMDBHierarchyAjax</api_name>
+<caller_access/>
+<client_callable>true</client_callable>
+<description/>
+<mobile_callable>false</mobile_callable>
+<name>CMDBHierarchyAjax</name>
+<sandbox_callable>false</sandbox_callable>
+<script><![CDATA[var CMDBHierarchyAjax = Class.create();
+CMDBHierarchyAjax.prototype = Object.extendsObject(AbstractAjaxProcessor, {
+
+    /**
+     * Returns { counts: { sys_class_name: ciCount } } as a JSON string for
+     * every CMDB class that currently has at least one CI.
+     *
+     * Invoked from the cmdb_hierarchy_ajax UI Page via GlideAjax:
+     *     var ga = new GlideAjax('CMDBHierarchyAjax');
+     *     ga.addParam('sysparm_name', 'getCiCounts');
+     *     ga.getXMLAnswer(callback);
+     *
+     * Classes with zero CIs never appear in the GlideAggregate result, so
+     * they are simply absent from the map. The client treats a missing
+     * class as a count of 0.
+     */
+    getCiCounts: function() {
+        // SECURITY: a client-callable Script Include is reachable by ANY
+        // authenticated user via xmlhttp.do, independent of who can open
+        // the UI Page. This role check -- not the page ACL -- is the real
+        // security boundary. Tighten the role to match your model
+        // (e.g. 'cmdb_admin' or 'asset' if this is an architect-only tool).
+        if (!gs.hasRole('itil')) {
+            gs.warn('CMDBHierarchyAjax: unauthorized count request by ' + gs.getUserName());
+            return JSON.stringify({ error: 'forbidden' });
+        }
+
+        try {
+            var counts = {};
+
+            var ciAgg = new GlideAggregate('cmdb_ci');
+            ciAgg.addAggregate('COUNT', 'sys_class_name');
+            ciAgg.groupBy('sys_class_name');
+            ciAgg.query();
+
+            while (ciAgg.next()) {
+                counts[ciAgg.getValue('sys_class_name')] =
+                    parseInt(ciAgg.getAggregate('COUNT', 'sys_class_name'), 10);
+            }
+
+            return JSON.stringify({ counts: counts });
+
+        } catch (ex) {
+            // Log server-side for the audit trail; reveal nothing internal.
+            gs.error('CMDBHierarchyAjax.getCiCounts failed: ' + ex.message);
+            return JSON.stringify({ error: 'server_error' });
+        }
+    },
+
+    type: 'CMDBHierarchyAjax'
+});
+]]></script>
+<sys_class_name>sys_script_include</sys_class_name>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2026-05-15 16:02:14</sys_created_on>
+<sys_customer_update>false</sys_customer_update>
+<sys_id>dacf91f687bc471ca5fea7530cbb3513</sys_id>
+<sys_mod_count>2</sys_mod_count>
+<sys_name>CMDBHierarchyAjax</sys_name>
+<sys_package display_value="Global" source="global">global</sys_package>
+<sys_policy/>
+<sys_replace_on_upgrade>false</sys_replace_on_upgrade>
+<sys_scope display_value="Global">global</sys_scope>
+<sys_update_name>sys_script_include_dacf91f687bc471ca5fea7530cbb3513</sys_update_name>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2026-06-01 15:35:59</sys_updated_on>
+</sys_script_include>
+</unload>

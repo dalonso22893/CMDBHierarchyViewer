@@ -1,0 +1,486 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<unload unload_date="2026-06-01 15:42:12">
+<sys_ui_page action="INSERT_OR_UPDATE">
+<category>general</category>
+<client_script><![CDATA[/*
+ * UI Page: cmdb_hierarchy_ajax  --  "Client script" field (client_script).
+ *
+ * Paste the code below (everything under this comment) into the UI Page's
+ * "Client script" field. Do NOT wrap it in <script> tags -- ServiceNow
+ * adds those automatically when it renders the field. These functions are
+ * referenced by the onclick handlers in the HTML field.
+ */
+
+function cmdbLoadCounts(btn) {
+    btn.disabled = true;
+    btn.textContent = 'Loading counts…';
+
+    var ga = new GlideAjax('CMDBHierarchyAjax');
+    ga.addParam('sysparm_name', 'getCiCounts');
+    ga.getXMLAnswer(function(answer) {
+        var data;
+        try {
+            data = JSON.parse(answer || '{}');
+        } catch (e) {
+            data = { error: 'parse' };
+        }
+
+        if (!data || data.error) {
+            btn.textContent = 'Counts unavailable — retry';
+            btn.disabled = false;
+            return;
+        }
+
+        cmdbApplyCounts(data.counts || {});
+        btn.textContent = 'Refresh counts';
+        btn.disabled = false;
+
+        var emptyBtn = document.getElementById('cmdb-empty-btn');
+        if (emptyBtn) {
+            emptyBtn.disabled = false;
+        }
+    });
+}
+
+function cmdbApplyCounts(counts) {
+    var tree = document.getElementById('cmdb-tree');
+    if (!tree) {
+        return;
+    }
+
+    var items = tree.querySelectorAll('li[data-class]');
+    for (var i = 0; i < items.length; i++) {
+        var li = items[i];
+        var n = counts[li.getAttribute('data-class')] || 0;
+        li.setAttribute('data-count', n);
+        var span = li.querySelector(':scope > .ci-row > .ci-content > .ci-count');
+        if (span) {
+            span.textContent = ' (' + n + ')';
+            span.classList.toggle('zero', n === 0);
+        }
+    }
+
+    // Roll direct counts up into subtree totals for the CSS filter.
+    var roots = tree.querySelectorAll(':scope > ol > li');
+    for (var r = 0; r < roots.length; r++) {
+        cmdbComputeSubtotal(roots[r]);
+    }
+    tree.classList.add('counts-loaded');
+    cmdbRestripe();
+}
+
+function cmdbComputeSubtotal(li) {
+    var total = parseInt(li.getAttribute('data-count') || '0', 10);
+    var kids = li.querySelectorAll(':scope > ol > li');
+    for (var i = 0; i < kids.length; i++) {
+        total += cmdbComputeSubtotal(kids[i]);
+    }
+    li.setAttribute('data-subtotal', total);
+    return total;
+}
+
+function cmdbToggleEmpty(btn) {
+    var tree = document.getElementById('cmdb-tree');
+    if (!tree || !tree.classList.contains('counts-loaded')) {
+        return;
+    }
+    var hidden = tree.classList.toggle('hide-empty');
+    btn.textContent = hidden ? 'Show empty classes' : 'Hide empty classes';
+    cmdbRestripe();
+}
+
+// --- Collapse / expand -------------------------------------------------
+// The tree renders fully collapsed (every node with children carries
+// .collapsed server-side). Toggling that class is all the client does;
+// CSS hides/shows the child <ol>. Restripe afterwards so the alternating
+// shade follows the rows that are actually visible.
+
+function cmdbToggleNode(btn) {
+    var li = btn.closest('li');
+    if (!li) {
+        return;
+    }
+    var collapsed = li.classList.toggle('collapsed');
+    cmdbUpdateToggle(btn, li, collapsed);
+    cmdbRestripe();
+}
+
+// Keeps the button's aria state and accessible name in sync with the
+// node's collapsed/expanded state (aria-expanded is the inverse of
+// .collapsed). Label text is read from the row's class name.
+function cmdbUpdateToggle(btn, li, collapsed) {
+    btn.setAttribute('aria-expanded', String(!collapsed));
+    var strong = li.querySelector(':scope > .ci-row > .ci-content > strong');
+    var label = strong ? strong.textContent : 'node';
+    btn.setAttribute('aria-label', (collapsed ? 'Expand ' : 'Collapse ') + label);
+}
+
+function cmdbExpandAll() {
+    cmdbSetAllCollapsed(false);
+}
+
+function cmdbCollapseAll() {
+    cmdbSetAllCollapsed(true);
+}
+
+function cmdbSetAllCollapsed(collapsed) {
+    var tree = document.getElementById('cmdb-tree');
+    if (!tree) {
+        return;
+    }
+    var nodes = tree.querySelectorAll('li');
+    for (var i = 0; i < nodes.length; i++) {
+        var li = nodes[i];
+        var btn = li.querySelector(':scope > .ci-row > button.ci-toggle');
+        if (!btn) {
+            continue; // leaf node — no child list to collapse
+        }
+        li.classList.toggle('collapsed', collapsed);
+        cmdbUpdateToggle(btn, li, collapsed);
+    }
+    cmdbRestripe();
+}
+
+// Re-applies the alternating row shade to the rows that are currently
+// visible. Needed after rows are hidden or shown, because the server-side
+// shade assumed every row was on screen.
+function cmdbRestripe() {
+    var tree = document.getElementById('cmdb-tree');
+    if (!tree) {
+        return;
+    }
+    var rows = tree.querySelectorAll('.ci-row');
+    var visible = 0;
+    for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        // offsetParent is null when the row (or an ancestor) is display:none.
+        if (row.offsetParent === null) {
+            continue;
+        }
+        if (visible % 2 === 1) {
+            row.classList.add('ci-row-alt');
+        } else {
+            row.classList.remove('ci-row-alt');
+        }
+        visible++;
+    }
+}
+
+// On first paint the tree is fully collapsed, so only the root row is
+// visible. Re-stripe once the page is ready so the server-rendered shade
+// (which assumed every row was on screen) matches what's actually shown.
+if (window.addEventListener) {
+    window.addEventListener('load', cmdbRestripe);
+} else if (typeof addLoadEvent === 'function') {
+    addLoadEvent(cmdbRestripe); // Prototype fallback for older UI16 stacks
+}
+]]></client_script>
+<description/>
+<direct>false</direct>
+<endpoint/>
+<html><![CDATA[<!--
+  UI Page: cmdb_hierarchy_ajax
+  This file = the "HTML" field (html) only.
+  The client-side JS lives in cmdb_hierarchy_ajax.client_script.js
+  (paste into the "Client script" field). The "Processing script"
+  field is left empty - this page does not submit a form.
+-->
+<j:jelly trim="false" xmlns:j="jelly:core" xmlns:g="glide">
+
+    <!-- CSS for styling the ordered list and list items -->
+    <style>
+        ol {
+            margin: 0;
+            padding-left: 1.2em;
+        }
+        li {
+            display: block;
+            color: black;
+            list-style-type: none; /* Numbering is generated server-side */
+        }
+        /* The tree shrinks to the width of its longest row, so the row
+           shading is only as wide as the content - not the full page. */
+        #cmdb-tree {
+            display: inline-block;
+        }
+        /* One CI class = one .ci-row div; child rows live in a separate
+           nested list, so the row shade never bleeds onto child rows.
+           Two-column grid: a fixed caret gutter, then everything else.
+           Because the gutter is a fixed track, the content column starts
+           at the same x on every row whether or not a caret is present, so
+           the hierarchy numbers line up. max-content keeps the row only as
+           wide as its content (the tree still shrinks to its longest row).
+           column-gap holds a fixed space between the caret and the number, so
+           the caret glyph (which slightly overflows its box) never touches it. */
+        .ci-row {
+            display: grid;
+            grid-template-columns: 1.1em max-content;
+            column-gap: 0.5em;
+            align-items: baseline;
+            justify-items: start;
+            padding: 4px 6px;
+        }
+        /* Second grid column: number + label + count + links in normal
+           inline flow, so the bracketed table name and gaps render as before. */
+        .ci-content {
+            min-width: 0;
+        }
+        /* Hierarchy number - generated server-side so it stays stable
+           even when empty classes are hidden. */
+        .ci-num {
+            color: #333;
+            margin-right: 0.4em; /* Gap between the number and the class name */
+        }
+        /* Alternating shade - set server-side for first paint, then
+           recomputed client-side after rows are hidden or shown. The
+           shade is light enough that all text on it still meets the
+           WCAG 2.0 AA contrast minimum of 4.5:1. */
+        .ci-row-alt {
+            background-color: #f0f0f0;
+        }
+        code {
+            background-color: #f5f5f5;
+            border: 1px solid #dcdcdc;
+            border-radius: 3px;
+            padding: 2px 4px;
+        }
+        .space {
+            margin: 5px;
+        }
+        .heading {
+            font-weight: bold;
+        }
+        .controls {
+            margin: 10px 5px 15px;
+        }
+        .controls button {
+            margin-right: 8px;
+        }
+        /* Count colours: at least 4.5:1 contrast on white and on #f0f0f0. */
+        .ci-count {
+            color: #555;
+        }
+        .ci-count.zero {
+            color: #666;
+        }
+        .ci-links {
+            margin-left: 8px;
+            white-space: nowrap;
+            opacity: 0; /* Hidden until the row is hovered or keyboard-focused */
+            transition: opacity 0.1s ease;
+        }
+        /* opacity (not display or visibility) keeps the links in the tab
+           order, so keyboard users can still reach them - :focus-within
+           reveals them when a glyph receives focus. */
+        .ci-row:hover .ci-links,
+        .ci-row:focus-within .ci-links {
+            opacity: 1;
+        }
+        .ci-links a {
+            display: inline-block;
+            text-decoration: none;
+            margin: 0 2px;
+            padding: 2px 4px;
+            font-size: 14px;
+            color: #1b5e9b; /* at least 4.5:1 on white and on #f0f0f0 */
+        }
+        .ci-links a:hover {
+            color: #0d47a1;
+        }
+        .ci-links a:focus {
+            outline: 2px solid #0d47a1; /* Visible keyboard focus (508) */
+            outline-offset: 1px;
+        }
+        /* Hide any class whose entire subtree has zero CIs */
+        #cmdb-tree.hide-empty li[data-subtotal="0"] {
+            display: none;
+        }
+        /* Collapsed node: its child list is hidden. Toggling the class is
+           all the client does - the CSS does the showing/hiding. Uses a
+           descendant selector (not the child combinator) on purpose: a ">"
+           in a UI Page style block can be emitted as &gt; and silently
+           break the rule. Hiding every descendant ol is fine because a
+           collapsed ancestor hides its whole subtree anyway. */
+        li.collapsed ol {
+            display: none;
+        }
+        /* Expand/collapse caret -- a real button for keyboard/screen-reader use
+           (508), living in the grid's fixed gutter cell.
+           SCOPED UNDER #cmdb-tree ON PURPOSE: the Polaris stylesheet rule
+           BUTTON:not(.btn) has specificity (0,1,1) and forces a border,
+           background, border-radius, min-width:2.25em and padding -- the "box"
+           that drew around the caret and overlapped the number. The #cmdb-tree
+           prefix raises these rules to (1,1,0) so the resets below win. */
+        #cmdb-tree .ci-toggle {
+            box-sizing: border-box;
+            -webkit-appearance: none;
+            -moz-appearance: none;
+            appearance: none;
+            width: 1.1em;
+            height: 1.1em;
+            min-width: 0;       /* beat Polaris min-width: 2.25em */
+            min-height: 0;
+            margin: 0;
+            padding: 0;         /* beat Polaris padding: 6px 9px */
+            border: 0;          /* beat Polaris border */
+            border-radius: 0;   /* beat Polaris border-radius */
+            background: none;   /* beat Polaris background-color */
+            box-shadow: none;
+            color: #555;
+            font-size: 12px;
+            line-height: 1.1em;
+            text-align: center;
+            cursor: pointer;
+            transition: transform 0.1s ease;
+        }
+        /* Collapsed caret points right; expanded rotates it down. Keyed off
+           aria-expanded so no ">" child combinator is needed (a UI Page style
+           block can mangle ">" into &gt; and silently drop the rule). */
+        #cmdb-tree .ci-toggle[aria-expanded="true"] {
+            transform: rotate(90deg);
+        }
+        /* No box in any state; keyboard focus shown by colour, not an outline,
+           so nothing can overlap the adjacent number (a softer 508 cue). */
+        #cmdb-tree .ci-toggle:focus,
+        #cmdb-tree .ci-toggle:active {
+            outline: none;
+        }
+        #cmdb-tree .ci-toggle:focus-visible {
+            color: #0d47a1;
+        }
+        /* Leaf rows render an empty placeholder so the row content still lands in
+           the grid's second cell; the fixed 1.1em gutter track reserves the caret
+           width, so leaf and parent numbers share the same left edge. */
+        .ci-toggle-leaf {
+            visibility: hidden;
+        }
+    </style>
+
+    <!-- Glide code to retrieve and display child tables -->
+    <g:evaluate>
+        // ---- Application metadata --------------------------------------
+        var appScope = 'sn_cmdb_ci_class';
+        var appVersion = '';
+        var appName = appScope;
+        var appDescription = '';
+
+        var app = new GlideRecord('sys_store_app');
+        if (app.get('scope', appScope)) {
+            appVersion = app.version.toString();
+            appName = app.name.toString();
+            appDescription = app.short_description.toString();
+        }
+
+        // ---- Recursive tree builder ------------------------------------
+        // Structure only -- no counts at render time. Each list item
+        // carries a data-class attribute so the client can map AJAX
+        // results onto it; the count span is filled in once counts load.
+        // numPrefix is the dotted hierarchy number for the current node
+        // (empty for the root). rowIndex drives the alternating shade and
+        // is claimed before recursing so a parent shades ahead of its kids.
+        var rowIndex = 0;
+
+        function getChildTables(name, numPrefix) {
+            var table = new GlideRecord('sys_db_object');
+            if (!table.get('name', name)) {
+                return '';
+            }
+
+            var sysId = table.getUniqueValue();
+            var label = table.label.replaceAll('&amp;', '&amp;amp;');
+            var rowNo = rowIndex++;
+
+            var childParts = [];
+            var childTables = new GlideRecord('sys_db_object');
+            childTables.addQuery('super_class', table.sys_id);
+            childTables.orderBy('label');
+            childTables.query();
+            var childIndex = 0;
+            while (childTables.next()) {
+                childIndex++;
+                var childNum = numPrefix ? (numPrefix + '.' + childIndex) : ('' + childIndex);
+                childParts.push(getChildTables(childTables.name.toString(), childNum));
+            }
+
+            // Quick-action glyph links (open in a new tab). aria-label gives
+            // each link a unique accessible name; the target pages enforce
+            // their own ACLs -- these links grant no extra access.
+            var links = ' <span class="ci-links">' +
+                '<a href="' + name + '_list.do" target="_blank" rel="noopener" title="List view" aria-label="Open list view for ' + label + '">☰</a>' +
+                '<a href="sys_db_object.do?sys_id=' + sysId + '" target="_blank" rel="noopener" title="Table definition" aria-label="Open table definition for ' + label + '">⚙</a>' +
+                '<a href="' + name + '.do?sys_id=-1" target="_blank" rel="noopener" title="New record" aria-label="Create a new ' + label + ' record">＋</a>' +
+                '</span>';
+
+            // Odd rows get .ci-row-alt for the initial (server-rendered) shade.
+            var rowClass = 'ci-row' + ((rowNo % 2 === 1) ? ' ci-row-alt' : '');
+
+            // Stable hierarchy number; the root carries no number.
+            var numHtml = numPrefix ? ('<span class="ci-num">' + numPrefix + '</span> ') : '';
+
+            //   (a non-breaking space) keeps the class name and the
+            // bracketed table name together on one line with a clear gap.
+            // Expand/collapse control. Nodes with children get a real button
+            // (aria-expanded="false" because the whole tree starts collapsed);
+            // leaf rows get an empty placeholder -- the fixed grid gutter reserves
+            // the caret column either way, so the numbers stay aligned.
+            var hasChildren = childParts.length > 0;
+            // Root (no numPrefix) renders expanded so the first level is open;
+            // every deeper node with children starts collapsed.
+            var startCollapsed = hasChildren &amp;&amp; numPrefix;
+            var toggle = hasChildren ?
+                ('<button type="button" class="ci-toggle" aria-expanded="' + (startCollapsed ? 'false' : 'true') + '" aria-label="' + (startCollapsed ? 'Expand ' : 'Collapse ') + label + '" onclick="cmdbToggleNode(this)">&#9654;</button>') :
+                ('<span class="ci-toggle-leaf" aria-hidden="true"></span>');
+
+            // Grid layout: the toggle is the first cell (fixed gutter); everything
+            // else goes in a single .ci-content cell so the grid has exactly two
+            // children and the inline content/spacing inside is untouched.
+            var rowInner = toggle + '<span class="ci-content">' + numHtml + '<strong>' + label + '</strong> [<code>' + name + '</code>]' +
+                '<span class="ci-count"></span>' + links + '</span>';
+
+            var li = '<li data-class="' + name + '" class="' + (startCollapsed ? 'collapsed' : '') + '">' +
+                '<div class="' + rowClass + '">' + rowInner + '</div>';
+            if (childParts.length > 0) {
+                li += '<ol role="list">' + childParts.join('') + '</ol>';
+            }
+            li += '</li>';
+            return li;
+        }
+
+        var htmlTitle = '<h2>' + appName + '</h2>';
+        var htmlTitleInfo = '<div style="display: flex; margin-bottom: 10px;"><div class="space heading">ID:</div><div class="space">' + appScope + '</div><div class="space heading">Version:</div><div class="space">' + appVersion + '</div><div class="space heading">Description:</div><div class="space">' + appDescription + '</div></div>';
+
+        var controls = '<div class="controls">' +
+            '<button type="button" id="cmdb-count-btn" class="btn btn-primary" onclick="cmdbLoadCounts(this)">Show counts</button>' +
+            '<button type="button" id="cmdb-empty-btn" class="btn btn-default" onclick="cmdbToggleEmpty(this)" disabled="disabled">Hide empty classes</button>' +
+            '<button type="button" id="cmdb-expand-btn" class="btn btn-default" onclick="cmdbExpandAll()">Expand all</button>' +
+            '<button type="button" id="cmdb-collapse-btn" class="btn btn-default" onclick="cmdbCollapseAll()">Collapse all</button>' +
+            '</div>';
+
+        var htmlBody = '<div id="cmdb-tree"><ol role="list">' + getChildTables('cmdb_ci', '') + '</ol></div>';
+
+        var html = htmlTitle + htmlTitleInfo + controls + htmlBody;
+    </g:evaluate>
+
+    <!-- Output the generated HTML content -->
+    <g:no_escape>${html}</g:no_escape>
+
+</j:jelly>
+]]></html>
+<name>cmdb_hierarchy_ajax</name>
+<processing_script/>
+<sys_class_name>sys_ui_page</sys_class_name>
+<sys_created_by>admin</sys_created_by>
+<sys_created_on>2026-05-15 16:00:32</sys_created_on>
+<sys_customer_update>false</sys_customer_update>
+<sys_id>f43ed1f2877c471ca5fea7530cbb35e0</sys_id>
+<sys_mod_count>5</sys_mod_count>
+<sys_name>cmdb_hierarchy_ajax</sys_name>
+<sys_package display_value="Global" source="global">global</sys_package>
+<sys_policy/>
+<sys_replace_on_upgrade>false</sys_replace_on_upgrade>
+<sys_scope display_value="Global">global</sys_scope>
+<sys_update_name>sys_ui_page_f43ed1f2877c471ca5fea7530cbb35e0</sys_update_name>
+<sys_updated_by>admin</sys_updated_by>
+<sys_updated_on>2026-06-01 15:40:35</sys_updated_on>
+</sys_ui_page>
+</unload>
